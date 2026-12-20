@@ -66,7 +66,8 @@ def main() -> int:
     lines = new_text.splitlines()
     block = lines[lines.index(fls.START_MARK):lines.index(fls.END_MARK) + 1]
     print(message)
-    print(f"параметры: линия {params.line_width:.3f} мм, слой {params.layer_height:g} мм, "
+    strip = fls.strip_print_params(params, settings)
+    print(f"параметры ленты: линия {strip.line_width:.3f} мм, слой {strip.layer_height:g} мм, "
           f"скорость {settings.speed_mm_s:g} мм/с, строк G-code в ленте: {len(block)}")
     print(f"примерное время ленты: {estimate_seconds(block) / 60:.1f} мин (без учёта разгонов)")
     print(f"записано: {output}")

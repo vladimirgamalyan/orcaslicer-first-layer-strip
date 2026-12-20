@@ -1,6 +1,6 @@
 [project]
 name = "orcaslicer-first-layer-strip"
-version = "0.2.0"
+version = "0.3.0"
 description = "OrcaSlicer plugin: one-layer test strip before the first layer, to tune the Z offset live"
 license = "MIT"
 requires-python = ">=3.12"

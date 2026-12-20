@@ -342,6 +342,71 @@ def test_strip_at_back_edge_in_gcode():
     assert fls.define_line(fls.Rect(27.5, 218, 207.5, 230)) in text
 
 
+# --- ширина линии и высота слоя ленты (0.3.0) -------------------------------
+
+def test_strip_line_defaults_to_preset():
+    s = settings()
+    assert (s.line_width_mm, s.layer_height_mm) == (None, None)
+    p = params()
+    assert fls.strip_print_params(p, s) is p
+    explicit_null = settings(line_width_mm=None, layer_height_mm=None)
+    assert fls.strip_print_params(p, explicit_null) is p
+
+
+@pytest.mark.parametrize("bad", [{"line_width_mm": 0}, {"line_width_mm": -0.4},
+                                 {"layer_height_mm": "thick"}, {"layer_height_mm": True}])
+def test_strip_line_settings_rejected(bad):
+    with pytest.raises(fls.StripError):
+        settings(**bad)
+
+
+def test_strip_line_overrides():
+    strip = fls.strip_print_params(params(), settings(line_width_mm=0.6, layer_height_mm=0.3))
+    assert (strip.line_width, strip.layer_height) == (0.6, 0.3)
+    only_width = fls.strip_print_params(params(), settings(line_width_mm=0.45))
+    assert (only_width.line_width, only_width.layer_height) == (0.45, 0.2)
+
+
+@pytest.mark.parametrize("overrides, message", [
+    ({"line_width_mm": 0.1}, "0.2..0.8 мм"),
+    ({"line_width_mm": 1.0}, "0.2..0.8 мм"),
+    ({"layer_height_mm": 0.4}, "не больше 0.32 мм"),
+    ({"line_width_mm": 0.3, "layer_height_mm": 0.3}, "меньше ширины её линии"),
+])
+def test_strip_line_limits(overrides, message):
+    with pytest.raises(fls.StripError, match=message):
+        fls.strip_print_params(params(), settings(**overrides))
+
+
+def test_strip_gcode_uses_own_line_and_layer():
+    text = orca_gcode()
+    s = settings(line_width_mm=0.6, layer_height_mm=0.3)
+    new_text, _ = fls.add_strip(text, params(), s)
+    block = strip_block(new_text)
+    assert "line width 0.6, layer height 0.3" in block[1]
+    assert "G1 Z0.3 F600" in block  # лента на своей высоте слоя
+    assert block[block.index("G1 Z0.3 F600") - 1].startswith("G1 X27.8 Y5.3 ")  # край + w/2
+    strip = fls.strip_print_params(params(), s)
+    segments, e = extruded(block)
+    length = sum(math.dist(a, b) for a, b in segments)
+    # Координаты в G-code округлены до тысячных, отсюда допуск.
+    assert e == pytest.approx(length * fls.extrusion_per_mm(strip), rel=1e-3)
+    # Деталь печатается как раньше: всё с первого слоя не изменилось.
+    assert new_text.endswith(text[text.index(";LAYER_CHANGE"):])
+
+
+def test_clearance_counts_from_part_lines():
+    # Линия детали поперёк ленты по центру: лента укорачивается вплотную к зазору.
+    # Зазор - от оси линии детали: 3 мм + половина ЕЁ ширины (0.5), а не ширины ленты (0.8).
+    p = params()
+    strip = fls.strip_print_params(p, settings(line_width_mm=0.8))
+    line = [((117.5, 0.0), (117.5, 30.0))]
+    rect = fls.place_strip(strip, settings(line_width_mm=0.8), line,
+                           part_line_width=p.line_width).rect
+    gap = min(abs(rect.x1 - 117.5), abs(rect.x0 - 117.5))
+    assert gap == pytest.approx(3 + 0.25)
+
+
 # --- столы и порядок печати других принтеров -------------------------------
 
 def test_round_bed_rejected():

@@ -5,7 +5,7 @@
 # [tool.orcaslicer.plugin]
 # name = "First Layer Strip"
 # description = "Prints a one-layer test strip along the front edge of the bed before the part's first layer, so the first layer can be tuned live (Z offset). If the part is in the way, the strip moves aside, gets shorter or goes to the back edge. On Klipper the strip is a separate object that can be cancelled with Exclude Object."
-# version = "0.2.0"
+# version = "0.3.0"
 # ///
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Vladimir Gamalyan
@@ -34,6 +34,9 @@
 Если места нет нигде, плагин возвращает ошибку, и OrcaSlicer не даёт экспортировать или
 отправить G-code: печать без ленты - только если выключить плагин в пресете процесса.
 
+Ширину линии и высоту слоя ленты можно задать в настройках (line_width_mm,
+layer_height_mm, с 0.3.0); по умолчанию они как у первого слоя в пресете процесса.
+
 Тексты - на русском и английском, по языку OrcaSlicer (настройка language).
 Вся логика - чистые функции без `orca`; их проверяют тесты в tests/ и утилита
 tools/add_strip.py.
@@ -45,7 +48,7 @@ import json
 import math
 import string
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 try:
     import orca
@@ -63,6 +66,8 @@ DEFAULTS = {
     "length_mm": 180.0,  # длина ленты вдоль X (по центру - не длиннее стола без отступов)
     "min_length_mm": 60.0,  # самая короткая лента, если полная не помещается рядом с деталью
     "width_mm": 12.0,  # ширина ленты вдоль Y
+    "line_width_mm": None,  # ширина линии ленты; None - как у первого слоя в пресете
+    "layer_height_mm": None,  # высота слоя ленты; None - как у первого слоя в пресете
     "edge_margin_mm": 5.0,  # отступ от края стола
     "x_start_mm": None,  # левый край ленты; None - лента по центру стола
     "speed_mm_s": 25.0,  # скорость печати ленты
@@ -103,6 +108,12 @@ MESSAGES = {
                    "position in the plugin settings."),
         "too_narrow": ("The strip width of {width} mm is too small for a {line} mm line: "
                        "it needs at least {need} mm."),
+        "line_width_bad": ("line_width_mm = {width} does not suit a {nozzle} mm nozzle: use "
+                           "{lo}..{hi} mm."),
+        "layer_height_bad": ("layer_height_mm = {height} is too thick for a {nozzle} mm nozzle: "
+                             "at most {max} mm (80% of the nozzle)."),
+        "layer_vs_line": ("The strip layer height ({height} mm) must be smaller than its line "
+                          "width ({width} mm)."),
         "bed_not_rect": ("The bed is not a rectangle (printable_area): the plugin only works "
                          "with rectangular beds."),
         "no_layer_z": ("The objects are printed one by one, but the G-code has no layer heights "
@@ -150,6 +161,12 @@ MESSAGES = {
                    "положение в настройках плагина."),
         "too_narrow": ("Ширина ленты {width} мм слишком мала для линии {line} мм: нужно хотя "
                        "бы {need} мм."),
+        "line_width_bad": ("line_width_mm = {width} не подходит к соплу {nozzle} мм: нужно "
+                           "{lo}..{hi} мм."),
+        "layer_height_bad": ("layer_height_mm = {height} слишком толсто для сопла {nozzle} мм: "
+                             "не больше {max} мм (80% сопла)."),
+        "layer_vs_line": ("Высота слоя ленты ({height} мм) должна быть меньше ширины её линии "
+                          "({width} мм)."),
         "bed_not_rect": ("Стол не прямоугольный (printable_area): плагин работает только с "
                          "прямоугольными столами."),
         "no_layer_z": ("Детали печатаются по очереди, но в G-code нет высот слоёв (;Z:) после "
@@ -227,6 +244,11 @@ class StripSettings:
     clearance_mm: float
     flow_percent: float
     language: str
+    line_width_mm: float | None = None
+    layer_height_mm: float | None = None
+
+
+OPTIONAL_KEYS = ("x_start_mm", "line_width_mm", "layer_height_mm")  # null - значение по умолчанию
 
 
 def load_settings(config_json: str | None) -> StripSettings:
@@ -251,7 +273,7 @@ def load_settings(config_json: str | None) -> StripSettings:
 
     values: dict[str, float | None] = {}
     for key, value in merged.items():
-        if key == "x_start_mm" and value is None:
+        if key in OPTIONAL_KEYS and value is None:
             values[key] = None
             continue
         if isinstance(value, bool):
@@ -261,8 +283,9 @@ def load_settings(config_json: str | None) -> StripSettings:
         except (TypeError, ValueError):
             raise StripError(t("settings_number", key=key, value=repr(value))) from None
 
-    for key in ("length_mm", "min_length_mm", "width_mm", "speed_mm_s", "flow_percent"):
-        if values[key] <= 0:
+    for key in ("length_mm", "min_length_mm", "width_mm", "speed_mm_s", "flow_percent",
+                "line_width_mm", "layer_height_mm"):
+        if values[key] is not None and values[key] <= 0:
             raise StripError(t("settings_positive", key=key))
     for key in ("edge_margin_mm", "clearance_mm"):
         if values[key] < 0:
@@ -290,6 +313,7 @@ class PrintParams:
     # Запретные зоны стола (bed_exclude_area, например у Bambu Lab): габариты x0, y0, x1, y1.
     exclude_boxes: tuple[tuple[float, float, float, float], ...] = ()
     sequential: bool = False  # печать по объектам (print_sequence = by object)
+    nozzle_diameter: float = 0.0  # 0 - неизвестен, ширину линии ленты не проверять
 
 
 ConfigGetter = Callable[[str], "str | None"]
@@ -394,7 +418,36 @@ def read_print_params(get: ConfigGetter) -> PrintParams:
         bed_is_rect=is_rectangle(str(bed_raw)),
         exclude_boxes=parse_exclude_area(get("bed_exclude_area")),
         sequential=str(get("print_sequence") or "").strip().lower() == "by object",
+        nozzle_diameter=nozzle,
     )
+
+
+def _small_mm(value: float) -> str:
+    """Миллиметры для сообщений о линиях: до сотых, без лишних нулей."""
+    return f"{round(value, 2):g}"
+
+
+def strip_print_params(params: PrintParams, settings: StripSettings) -> PrintParams:
+    """Параметры печати ленты: ширина линии и высота слоя из настроек плагина, если они
+    заданы, иначе - как у первого слоя детали."""
+    if settings.line_width_mm is None and settings.layer_height_mm is None:
+        return params
+    width = settings.line_width_mm if settings.line_width_mm is not None else params.line_width
+    height = (settings.layer_height_mm if settings.layer_height_mm is not None
+              else params.layer_height)
+    nozzle = params.nozzle_diameter
+    eps = 1e-9
+    if nozzle > 0:
+        if settings.line_width_mm is not None and not (
+                0.5 * nozzle - eps <= width <= 2 * nozzle + eps):
+            raise StripError(t("line_width_bad", width=f"{width:g}", nozzle=f"{nozzle:g}",
+                               lo=_small_mm(0.5 * nozzle), hi=_small_mm(2 * nozzle)))
+        if settings.layer_height_mm is not None and height > 0.8 * nozzle + eps:
+            raise StripError(t("layer_height_bad", height=f"{height:g}", nozzle=f"{nozzle:g}",
+                               max=_small_mm(0.8 * nozzle)))
+    if height >= width:
+        raise StripError(t("layer_vs_line", height=_small_mm(height), width=_small_mm(width)))
+    return replace(params, line_width=width, layer_height=height)
 
 
 def config_from_gcode(text: str) -> dict[str, str]:
@@ -525,18 +578,21 @@ class Placement:
     shortened: bool = False
 
 
-def place_strip(params: PrintParams, settings: StripSettings,
-                segments: list[Segment]) -> Placement:
+def place_strip(params: PrintParams, settings: StripSettings, segments: list[Segment], *,
+                part_line_width: float | None = None) -> Placement:
     """Место ленты рядом с первым слоем детали (segments - его линии с экструзией).
 
     Порядок: обычное место у переднего края; там же целиком, но со сдвигом по X (ближе к
     обычному месту); там же самый длинный свободный участок не короче min_length_mm; затем
     то же у заднего края. Места нет - StripError с подсказками.
+    params - параметры печати ленты; part_line_width - ширина линий первого слоя детали
+    (по умолчанию та же, что у ленты): от их оси отсчитывается зазор.
     """
     x0, length = preferred_span(params, settings)
     min_x, _, max_x, max_y = params.bed
     margin = settings.edge_margin_mm
-    pad = settings.clearance_mm + params.line_width / 2
+    part_width = params.line_width if part_line_width is None else part_line_width
+    pad = settings.clearance_mm + part_width / 2
     shortest = max(min(settings.min_length_mm, length), 4 * params.line_width)
     x_lo, x_hi = min(min_x + margin, x0), max(max_x - margin, x0 + length)
     center = x0 + length / 2
@@ -856,11 +912,12 @@ def add_strip(text: str, params: PrintParams, settings: StripSettings) -> tuple[
             advance(state, line)
         segments += extrusion_segments(lines[start:end], state)
         position = end
-    placement = place_strip(params, settings, segments)
+    strip = strip_print_params(params, settings)
+    placement = place_strip(strip, settings, segments, part_line_width=params.line_width)
     rect = placement.rect
 
     klipper_object = params.flavor == "klipper" and define_index is not None
-    block = strip_gcode(params, settings, rect, relative_e=relative_e, e_before=e_before,
+    block = strip_gcode(strip, settings, rect, relative_e=relative_e, e_before=e_before,
                         klipper_object=klipper_object)
     block_lines = [line + eol for line in block]
 

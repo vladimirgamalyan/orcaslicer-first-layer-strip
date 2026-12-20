@@ -24,6 +24,8 @@ Install it from [Orca Cloud Plugin Hub](https://cloud.orcaslicer.com/app/plugins
 | `length_mm` | 180 | strip length |
 | `min_length_mm` | 60 | shortest strip allowed when the part is in the way |
 | `width_mm` | 12 | strip width (along Y) |
+| `line_width_mm` | `null` | strip line width; `null` uses the first-layer line width of the process preset |
+| `layer_height_mm` | `null` | strip layer height; `null` uses the first-layer height of the process preset |
 | `edge_margin_mm` | 5 | distance from the bed edge |
 | `x_start_mm` | `null` | left end of the strip; `null` centres it |
 | `speed_mm_s` | 25 | print speed |
@@ -31,7 +33,7 @@ Install it from [Orca Cloud Plugin Hub](https://cloud.orcaslicer.com/app/plugins
 | `flow_percent` | 100 | extra flow multiplier |
 | `language` | `auto` | messages: `auto` (follows OrcaSlicer), `en`, `ru` |
 
-Line width and layer height come from the first-layer settings of the process preset.
+Only the strip uses `line_width_mm` and `layer_height_mm`; the part is printed with the preset. The line width must be 0.5–2 × the nozzle diameter, and the layer height at most 80% of the nozzle and smaller than the line width.
 
 Tested with OrcaSlicer 2.5.3 and 2.5.4 on an Elegoo Neptune 4 Pro running Klipper. Other printers and firmwares should work but have not been tested: reports are welcome.
 
