@@ -2,7 +2,7 @@
 
 An [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) plugin that prints a one-layer **test strip** along the edge of the bed right before your part's first layer. While the strip prints, watch it and adjust the Z offset live (baby-stepping): by the time the part starts, the first layer is dialed in.
 
-Install it from Orca Cloud Plugin Hub (search for "First Layer Strip"), or download `plugin/first_layer_strip_any.py` and add it in OrcaSlicer under **File → Plugins**.
+Install it from [Orca Cloud Plugin Hub](https://cloud.orcaslicer.com/app/plugins/plugin-hub/10824ca1-1acc-426f-b14d-39a9978746e2) (subscribe, then activate it in OrcaSlicer), or download `plugin/first_layer_strip_any.py` and add it in OrcaSlicer under **File → Plugins**.
 
 ## How it works
 
