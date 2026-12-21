@@ -5,7 +5,7 @@
 # [tool.orcaslicer.plugin]
 # name = "First Layer Strip"
 # description = "Prints a one-layer test strip along the front edge of the bed before the part's first layer, so the first layer can be tuned live (Z offset). If the part is in the way, the strip moves aside, gets shorter or goes to the back edge. On Klipper the strip is a separate object that can be cancelled with Exclude Object."
-# version = "0.3.0"
+# version = "0.4.0"
 # ///
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Vladimir Gamalyan
@@ -37,7 +37,9 @@
 Ширину линии и высоту слоя ленты можно задать в настройках (line_width_mm,
 layer_height_mm, с 0.3.0); по умолчанию они как у первого слоя в пресете процесса.
 
-Тексты - на русском и английском, по языку OrcaSlicer (настройка language).
+Тексты - на английском, русском, немецком, испанском, французском, португальском
+(бразильском) и китайском (упрощённом и традиционном), по языку OrcaSlicer (настройка
+language: auto или код языка).
 Вся логика - чистые функции без `orca`; их проверяют тесты в tests/ и утилита
 tools/add_strip.py.
 """
@@ -73,11 +75,10 @@ DEFAULTS = {
     "speed_mm_s": 25.0,  # скорость печати ленты
     "clearance_mm": 3.0,  # минимальный зазор между лентой и первым слоем детали
     "flow_percent": 100.0,  # поток ленты относительно расчётного
-    "language": "auto",  # язык сообщений: auto (как у OrcaSlicer), ru, en
+    "language": "auto",  # язык сообщений: auto (как у OrcaSlicer) или код из MESSAGES
 }
 # Старые имена настроек -> новые (OrcaSlicer хранит сохранённые настройки как есть).
 LEGACY_KEYS = {"front_margin_mm": "edge_margin_mm"}
-LANGUAGES = ("auto", "ru", "en")
 
 LIFT_MM = 1.0  # подъём сопла над лентой для перемещений к ней и от неё
 Z_FEED = 600  # мм/мин для перемещений по Z
@@ -97,7 +98,8 @@ MESSAGES = {
         "settings_number": "Setting {key} must be a number, not {value}.",
         "settings_positive": "Setting {key} must be greater than zero.",
         "settings_negative": "Setting {key} cannot be negative.",
-        "settings_language": "Setting language must be auto, ru or en, not {value}.",
+        "settings_language": ("Setting language must be auto or one of the codes {languages}, not "
+                              "{value}."),
         "param_missing": "The slicing settings have no {key} parameter.",
         "param_bad": "Cannot read parameter {key} = {value}.",
         "width_bad": "Cannot read line width {value}.",
@@ -142,6 +144,7 @@ MESSAGES = {
         "no_defines": ("the G-code has no EXCLUDE_OBJECT_DEFINE (Exclude objects is off), so the "
                        "strip cannot be cancelled on its own"),
         "no_gcode": "no G-code file",
+        "separator": "; ",
     },
     "ru": {
         "settings_json": "Настройки плагина не читаются как JSON: {error}",
@@ -150,7 +153,8 @@ MESSAGES = {
         "settings_number": "Настройка {key} должна быть числом, а не {value}.",
         "settings_positive": "Настройка {key} должна быть больше нуля.",
         "settings_negative": "Настройка {key} не может быть отрицательной.",
-        "settings_language": "Настройка language: auto, ru или en, а не {value}.",
+        "settings_language": ("Настройка language: auto или один из кодов {languages}, а не "
+                              "{value}."),
         "param_missing": "В настройках слайса нет параметра {key}.",
         "param_bad": "Не удалось прочитать параметр {key} = {value}.",
         "width_bad": "Не удалось прочитать ширину линии {value}.",
@@ -194,16 +198,331 @@ MESSAGES = {
         "no_defines": ("в G-code нет EXCLUDE_OBJECT_DEFINE (опция Exclude objects выключена), "
                        "поэтому ленту нельзя отменить отдельно"),
         "no_gcode": "нет файла G-code",
+        "separator": "; ",
+    },
+    "de": {
+        "settings_json": "Die Plugin-Einstellungen sind kein gültiges JSON: {error}",
+        "settings_object": "Die Plugin-Einstellungen müssen ein JSON-Objekt sein.",
+        "settings_unknown": "Unbekannte Plugin-Einstellungen: {keys}.",
+        "settings_number": "Die Einstellung {key} muss eine Zahl sein, nicht {value}.",
+        "settings_positive": "Die Einstellung {key} muss größer als null sein.",
+        "settings_negative": "Die Einstellung {key} darf nicht negativ sein.",
+        "settings_language": ("Die Einstellung language muss auto oder einer der Codes "
+                              "{languages} sein, nicht {value}."),
+        "param_missing": "In den Slicing-Einstellungen fehlt der Parameter {key}.",
+        "param_bad": "Der Parameter {key} = {value} ist nicht lesbar.",
+        "width_bad": "Die Linienbreite {value} ist nicht lesbar.",
+        "bed_missing": "In den Slicing-Einstellungen fehlt die Bettform (printable_area).",
+        "bed_bad": "Die Bettform printable_area = {value} ist nicht lesbar.",
+        "no_fit": ("Der Streifen X {x0}..{x1}, Y {y0}..{y1} mm passt nicht auf das Bett X "
+                   "{bx0}..{bx1}, Y {by0}..{by1} mm. Machen Sie den Streifen kürzer oder ändern "
+                   "Sie seine Position in den Plugin-Einstellungen."),
+        "too_narrow": ("Die Streifenbreite von {width} mm ist für eine {line}-mm-Linie zu klein: "
+                       "Nötig sind mindestens {need} mm."),
+        "line_width_bad": ("line_width_mm = {width} passt nicht zu einer {nozzle}-mm-Düse: "
+                           "Zulässig sind {lo}..{hi} mm."),
+        "layer_height_bad": ("layer_height_mm = {height} ist für eine {nozzle}-mm-Düse zu hoch: "
+                             "höchstens {max} mm (80 % der Düse)."),
+        "layer_vs_line": ("Die Schichthöhe des Streifens ({height} mm) muss kleiner sein als "
+                          "seine Linienbreite ({width} mm)."),
+        "bed_not_rect": ("Das Bett ist nicht rechteckig (printable_area): Das Plugin funktioniert "
+                         "nur mit rechteckigen Betten."),
+        "no_layer_z": ("Die Objekte werden nacheinander gedruckt, aber im G-Code stehen nach den "
+                       "Schichtwechseln keine Schichthöhen (;Z:), daher lassen sich die ersten "
+                       "Schichten aller Objekte nicht finden."),
+        "no_room": ("Für den Teststreifen ist kein Platz: Die erste Schicht des Teils (mit "
+                    "Umrandung, Rand (Brim) und Stützen) belegt sowohl den vorderen als auch den "
+                    "hinteren Bettrand.\nDer längste freie Abschnitt ist {front} mm am vorderen "
+                    "und {back} mm am hinteren Rand; der Streifen muss mindestens {min} mm lang "
+                    "sein (min_length_mm) und mindestens {clearance} mm Abstand zum Teil "
+                    "haben.\n{hints}Um ohne Streifen zu drucken, schalten Sie das Plugin aus: "
+                    "Leeren Sie im Prozessprofil das Feld „Slicing-Pipeline-Plugin“."),
+        "hint_shift": ("Sie können das Modell um etwa {shift} mm nach hinten (entlang Y) "
+                       "verschieben.\n"),
+        "hint_min": "Sie können min_length_mm auf {length} mm senken.\n",
+        "no_layer": ("Im G-Code fehlt die Schichtwechsel-Markierung (;LAYER_CHANGE): Es ist nicht "
+                     "erkennbar, wo der Streifen eingefügt werden soll."),
+        "already": "der Streifen ist bereits vorhanden, die Datei bleibt unverändert",
+        "added": "Streifen {length}x{width} mm {where}: X {x0}..{x1}, Y {y0}..{y1}",
+        "where_front": "am vorderen Rand",
+        "where_back": "am hinteren Rand",
+        "note_back": "am vorderen Rand ist kein Platz",
+        "note_moved": "zur Seite verschoben: Am üblichen Platz ist das Teil im Weg",
+        "note_shortened": "gekürzt: Ein Streifen voller Länge passt nicht neben das Teil",
+        "klipper_object": "Klipper-Objekt {name}",
+        "no_defines": ("im G-Code fehlt EXCLUDE_OBJECT_DEFINE („Objekte ausschließen“ ist aus), "
+                       "daher lässt sich der Streifen nicht einzeln abbrechen"),
+        "no_gcode": "keine G-Code-Datei",
+        "separator": "; ",
+    },
+    "es": {
+        "settings_json": "Los ajustes del plugin no son un JSON válido: {error}",
+        "settings_object": "Los ajustes del plugin deben ser un objeto JSON.",
+        "settings_unknown": "Ajustes del plugin desconocidos: {keys}.",
+        "settings_number": "El ajuste {key} debe ser un número, no {value}.",
+        "settings_positive": "El ajuste {key} debe ser mayor que cero.",
+        "settings_negative": "El ajuste {key} no puede ser negativo.",
+        "settings_language": ("El ajuste language debe ser auto o uno de los códigos {languages}, "
+                              "no {value}."),
+        "param_missing": "Los ajustes de laminado no tienen el parámetro {key}.",
+        "param_bad": "No se puede leer el parámetro {key} = {value}.",
+        "width_bad": "No se puede leer el ancho de línea {value}.",
+        "bed_missing": "Los ajustes de laminado no tienen la forma de la cama (printable_area).",
+        "bed_bad": "No se puede leer la forma de la cama printable_area = {value}.",
+        "no_fit": ("La tira X {x0}..{x1}, Y {y0}..{y1} mm no cabe en la cama X {bx0}..{bx1}, Y "
+                   "{by0}..{by1} mm. Acorte la tira o cambie su posición en los ajustes del "
+                   "plugin."),
+        "too_narrow": ("El ancho de la tira, {width} mm, es demasiado pequeño para una línea de "
+                       "{line} mm: hace falta al menos {need} mm."),
+        "line_width_bad": ("line_width_mm = {width} no sirve para una boquilla de {nozzle} mm: "
+                           "use {lo}..{hi} mm."),
+        "layer_height_bad": ("layer_height_mm = {height} es demasiado alta para una boquilla de "
+                             "{nozzle} mm: como máximo {max} mm (80 % de la boquilla)."),
+        "layer_vs_line": ("La altura de capa de la tira ({height} mm) debe ser menor que su ancho "
+                          "de línea ({width} mm)."),
+        "bed_not_rect": ("La cama no es rectangular (printable_area): el plugin solo funciona con "
+                         "camas rectangulares."),
+        "no_layer_z": ("Los objetos se imprimen uno a uno, pero el G-code no tiene alturas de "
+                       "capa (;Z:) después de los cambios de capa, así que no se pueden encontrar "
+                       "las primeras capas de todos los objetos."),
+        "no_room": ("No hay sitio para la tira de prueba: la primera capa de la pieza (con falda, "
+                    "borde de adherencia y soportes) ocupa tanto el borde delantero como el "
+                    "trasero de la cama.\nEl tramo libre más largo mide {front} mm en el borde "
+                    "delantero y {back} mm en el trasero; la tira debe medir al menos {min} mm "
+                    "(min_length_mm) y quedar al menos a {clearance} mm de la pieza.\n{hints}Para "
+                    "imprimir sin la tira, desactive el plugin: vacíe el campo «Plugin de la "
+                    "canalización de laminado» (Slicing Pipeline Plugin) en el perfil de proceso."),
+        "hint_shift": "Puede mover el modelo hacia atrás (en Y) unos {shift} mm.\n",
+        "hint_min": "Puede bajar min_length_mm a {length} mm.\n",
+        "no_layer": ("El G-code no tiene el marcador de cambio de capa (;LAYER_CHANGE): no se "
+                     "sabe dónde insertar la tira."),
+        "already": "la tira ya está, el archivo no cambia",
+        "added": "tira de {length}x{width} mm {where}: X {x0}..{x1}, Y {y0}..{y1}",
+        "where_front": "en el borde delantero",
+        "where_back": "en el borde trasero",
+        "note_back": "no hay sitio en el borde delantero",
+        "note_moved": "desplazada a un lado: la pieza estorba en el sitio habitual",
+        "note_shortened": "acortada: una tira completa no cabe junto a la pieza",
+        "klipper_object": "objeto de Klipper {name}",
+        "no_defines": ("el G-code no tiene EXCLUDE_OBJECT_DEFINE (Excluir objetos está "
+                       "desactivado), así que la tira no se puede cancelar por separado"),
+        "no_gcode": "no hay archivo G-code",
+        "separator": "; ",
+    },
+    "fr": {
+        "settings_json": "Les réglages du plugin ne sont pas un JSON valide\u00a0: {error}",
+        "settings_object": "Les réglages du plugin doivent être un objet JSON.",
+        "settings_unknown": "Réglages du plugin inconnus\u00a0: {keys}.",
+        "settings_number": "Le réglage {key} doit être un nombre, pas {value}.",
+        "settings_positive": "Le réglage {key} doit être supérieur à zéro.",
+        "settings_negative": "Le réglage {key} ne peut pas être négatif.",
+        "settings_language": ("Le réglage language doit valoir auto ou l’un des codes "
+                              "{languages}, pas {value}."),
+        "param_missing": "Les réglages de découpe n’ont pas de paramètre {key}.",
+        "param_bad": "Impossible de lire le paramètre {key} = {value}.",
+        "width_bad": "Impossible de lire la largeur de ligne {value}.",
+        "bed_missing": "Les réglages de découpe n’ont pas de forme de plateau (printable_area).",
+        "bed_bad": "Impossible de lire la forme du plateau printable_area = {value}.",
+        "no_fit": ("La bande X {x0}..{x1}, Y {y0}..{y1} mm ne tient pas sur le plateau X "
+                   "{bx0}..{bx1}, Y {by0}..{by1} mm. Raccourcissez la bande ou changez sa "
+                   "position dans les réglages du plugin."),
+        "too_narrow": ("La largeur de bande de {width} mm est trop faible pour une ligne de "
+                       "{line} mm\u00a0: il faut au moins {need} mm."),
+        "line_width_bad": ("line_width_mm = {width} ne convient pas à une buse de {nozzle} "
+                           "mm\u00a0: utilisez {lo}..{hi} mm."),
+        "layer_height_bad": ("layer_height_mm = {height} est trop élevée pour une buse de "
+                             "{nozzle} mm\u00a0: au plus {max} mm (80\u00a0% de la buse)."),
+        "layer_vs_line": ("La hauteur de couche de la bande ({height} mm) doit être inférieure à "
+                          "sa largeur de ligne ({width} mm)."),
+        "bed_not_rect": ("Le plateau n’est pas rectangulaire (printable_area)\u00a0: le plugin ne "
+                         "fonctionne qu’avec des plateaux rectangulaires."),
+        "no_layer_z": ("Les objets sont imprimés l’un après l’autre, mais le G-code n’indique pas "
+                       "la hauteur des couches (;Z:) après les changements de couche\u00a0: "
+                       "impossible de trouver les premières couches de tous les objets."),
+        "no_room": ("Pas de place pour la bande de test\u00a0: la première couche de la pièce "
+                    "(avec jupe, bordure et supports) occupe à la fois le bord avant et le bord "
+                    "arrière du plateau.\nLe plus long segment libre mesure {front} mm au bord "
+                    "avant et {back} mm au bord arrière\u00a0; la bande doit mesurer au moins "
+                    "{min} mm (min_length_mm) et rester à au moins {clearance} mm de la "
+                    "pièce.\n{hints}Pour imprimer sans la bande, désactivez le plugin\u00a0: "
+                    "videz le champ «\u00a0Plugin de pipeline de découpe\u00a0» (Slicing Pipeline "
+                    "Plugin) du préréglage de traitement."),
+        "hint_shift": "Vous pouvez reculer le modèle (selon Y) d’environ {shift} mm.\n",
+        "hint_min": "Vous pouvez réduire min_length_mm à {length} mm.\n",
+        "no_layer": ("Aucun marqueur de changement de couche (;LAYER_CHANGE) dans le "
+                     "G-code\u00a0: impossible de savoir où insérer la bande."),
+        "already": "la bande est déjà là, le fichier n’est pas modifié",
+        "added": "bande de {length}x{width} mm {where}\u00a0: X {x0}..{x1}, Y {y0}..{y1}",
+        "where_front": "au bord avant",
+        "where_back": "au bord arrière",
+        "note_back": "pas de place au bord avant",
+        "note_moved": "décalée sur le côté\u00a0: la pièce gêne à l’emplacement habituel",
+        "note_shortened": ("raccourcie\u00a0: une bande pleine longueur ne tient pas à côté de la "
+                           "pièce"),
+        "klipper_object": "objet Klipper {name}",
+        "no_defines": ("le G-code n’a pas d’EXCLUDE_OBJECT_DEFINE (Exclure des objets est "
+                       "désactivé), la bande ne peut donc pas être annulée seule"),
+        "no_gcode": "pas de fichier G-code",
+        "separator": "\u00a0; ",
+    },
+    "pt_BR": {
+        "settings_json": "As configurações do plugin não são um JSON válido: {error}",
+        "settings_object": "As configurações do plugin devem ser um objeto JSON.",
+        "settings_unknown": "Configurações do plugin desconhecidas: {keys}.",
+        "settings_number": "A configuração {key} deve ser um número, não {value}.",
+        "settings_positive": "A configuração {key} deve ser maior que zero.",
+        "settings_negative": "A configuração {key} não pode ser negativa.",
+        "settings_language": ("A configuração language deve ser auto ou um dos códigos "
+                              "{languages}, não {value}."),
+        "param_missing": "As configurações de fatiamento não têm o parâmetro {key}.",
+        "param_bad": "Não foi possível ler o parâmetro {key} = {value}.",
+        "width_bad": "Não foi possível ler a largura de linha {value}.",
+        "bed_missing": "As configurações de fatiamento não têm o formato da mesa (printable_area).",
+        "bed_bad": "Não foi possível ler o formato da mesa printable_area = {value}.",
+        "no_fit": ("A faixa X {x0}..{x1}, Y {y0}..{y1} mm não cabe na mesa X {bx0}..{bx1}, Y "
+                   "{by0}..{by1} mm. Encurte a faixa ou mude a posição dela nas configurações do "
+                   "plugin."),
+        "too_narrow": ("A largura da faixa, {width} mm, é pequena demais para uma linha de {line} "
+                       "mm: são necessários pelo menos {need} mm."),
+        "line_width_bad": ("line_width_mm = {width} não serve para um bico de {nozzle} mm: use "
+                           "{lo}..{hi} mm."),
+        "layer_height_bad": ("layer_height_mm = {height} é alta demais para um bico de {nozzle} "
+                             "mm: no máximo {max} mm (80% do bico)."),
+        "layer_vs_line": ("A altura de camada da faixa ({height} mm) deve ser menor que a largura "
+                          "da linha dela ({width} mm)."),
+        "bed_not_rect": ("A mesa não é retangular (printable_area): o plugin só funciona com "
+                         "mesas retangulares."),
+        "no_layer_z": ("Os objetos são impressos um por vez, mas o G-code não tem alturas de "
+                       "camada (;Z:) depois das trocas de camada, então não dá para encontrar as "
+                       "primeiras camadas de todos os objetos."),
+        "no_room": ("Não há espaço para a faixa de teste: a primeira camada da peça (com saia, "
+                    "borda (brim) e suportes) ocupa tanto a beirada da frente quanto a de trás da "
+                    "mesa.\nO maior trecho livre tem {front} mm na beirada da frente e {back} mm "
+                    "na de trás; a faixa precisa ter pelo menos {min} mm (min_length_mm) e ficar "
+                    "a pelo menos {clearance} mm da peça.\n{hints}Para imprimir sem a faixa, "
+                    "desative o plugin: esvazie o campo “Plugin de Pipeline de Fatiamento” "
+                    "(Slicing Pipeline Plugin) na predefinição de processo."),
+        "hint_shift": "Você pode mover o modelo para trás (em Y) cerca de {shift} mm.\n",
+        "hint_min": "Você pode reduzir min_length_mm para {length} mm.\n",
+        "no_layer": ("Não há marcador de troca de camada (;LAYER_CHANGE) no G-code: não dá para "
+                     "saber onde inserir a faixa."),
+        "already": "a faixa já está lá, o arquivo não foi alterado",
+        "added": "faixa de {length}x{width} mm {where}: X {x0}..{x1}, Y {y0}..{y1}",
+        "where_front": "na beirada da frente",
+        "where_back": "na beirada de trás",
+        "note_back": "não há espaço na beirada da frente",
+        "note_moved": "deslocada para o lado: a peça atrapalha no lugar de costume",
+        "note_shortened": "encurtada: uma faixa inteira não cabe ao lado da peça",
+        "klipper_object": "objeto do Klipper {name}",
+        "no_defines": ("o G-code não tem EXCLUDE_OBJECT_DEFINE (Excluir objetos está desligado), "
+                       "então a faixa não pode ser cancelada separadamente"),
+        "no_gcode": "sem arquivo G-code",
+        "separator": "; ",
+    },
+    "zh_CN": {
+        "settings_json": "插件设置不是有效的 JSON：{error}",
+        "settings_object": "插件设置必须是 JSON 对象。",
+        "settings_unknown": "未知的插件设置：{keys}。",
+        "settings_number": "设置 {key} 必须是数字，而不是 {value}。",
+        "settings_positive": "设置 {key} 必须大于零。",
+        "settings_negative": "设置 {key} 不能为负数。",
+        "settings_language": "设置 language 必须是 auto 或 {languages} 之一，而不是 {value}。",
+        "param_missing": "切片设置中没有参数 {key}。",
+        "param_bad": "无法读取参数 {key} = {value}。",
+        "width_bad": "无法读取线宽 {value}。",
+        "bed_missing": "切片设置中没有热床形状（printable_area）。",
+        "bed_bad": "无法读取热床形状 printable_area = {value}。",
+        "no_fit": ("测试条 X {x0}..{x1}、Y {y0}..{y1} mm 放不进热床 X {bx0}..{bx1}、Y {by0}..{by1} mm。"
+                   "请缩短测试条，或在插件设置中修改它的位置。"),
+        "too_narrow": "测试条宽度 {width} mm 对 {line} mm 的线宽来说太窄：至少需要 {need} mm。",
+        "line_width_bad": "line_width_mm = {width} 不适合 {nozzle} mm 喷嘴：请使用 {lo}..{hi} mm。",
+        "layer_height_bad": ("layer_height_mm = {height} 对 {nozzle} mm 喷嘴来说太高：最多 {max} mm（喷嘴直径的 "
+                             "80%）。"),
+        "layer_vs_line": "测试条的层高（{height} mm）必须小于它的线宽（{width} mm）。",
+        "bed_not_rect": "热床不是矩形（printable_area）：插件只支持矩形热床。",
+        "no_layer_z": "对象逐个打印，但 G-code 中换层之后没有层高（;Z:），因此无法找到所有对象的首层。",
+        "no_room": ("没有放测试条的位置：零件的首层（连同裙边、Brim 和支撑）同时占据了热床的前边缘和后边缘。\n最长的空闲段在前边缘为 {front} mm，在后边缘为 "
+                    "{back} mm；测试条至少要 {min} mm 长（min_length_mm），并且距离零件至少 {clearance} mm。"
+                    "\n{hints}如果要不带测试条打印，请关闭插件：在工艺预设中清空“切片流水线插件”（Slicing Pipeline Plugin）字段。"),
+        "hint_shift": "可以把模型向后（沿 Y）移动约 {shift} mm。\n",
+        "hint_min": "可以把 min_length_mm 减小到 {length} mm。\n",
+        "no_layer": "G-code 中没有换层标记（;LAYER_CHANGE）：无法确定在哪里插入测试条。",
+        "already": "测试条已存在，文件未修改",
+        "added": "{where}的 {length}x{width} mm 测试条：X {x0}..{x1}，Y {y0}..{y1}",
+        "where_front": "前边缘",
+        "where_back": "后边缘",
+        "note_back": "前边缘没有空间",
+        "note_moved": "已移到一侧：常规位置被零件挡住",
+        "note_shortened": "已缩短：完整长度的测试条放不到零件旁边",
+        "klipper_object": "Klipper 对象 {name}",
+        "no_defines": "G-code 中没有 EXCLUDE_OBJECT_DEFINE（“对象排除”未开启），因此无法单独取消测试条",
+        "no_gcode": "没有 G-code 文件",
+        "separator": "；",
+    },
+    "zh_TW": {
+        "settings_json": "外掛設定不是有效的 JSON：{error}",
+        "settings_object": "外掛設定必須是 JSON 物件。",
+        "settings_unknown": "未知的外掛設定：{keys}。",
+        "settings_number": "設定 {key} 必須是數字，而不是 {value}。",
+        "settings_positive": "設定 {key} 必須大於零。",
+        "settings_negative": "設定 {key} 不能為負數。",
+        "settings_language": "設定 language 必須是 auto 或 {languages} 之一，而不是 {value}。",
+        "param_missing": "切片設定中沒有參數 {key}。",
+        "param_bad": "無法讀取參數 {key} = {value}。",
+        "width_bad": "無法讀取線寬 {value}。",
+        "bed_missing": "切片設定中沒有熱床形狀（printable_area）。",
+        "bed_bad": "無法讀取熱床形狀 printable_area = {value}。",
+        "no_fit": ("測試條 X {x0}..{x1}、Y {y0}..{y1} mm 放不進熱床 X {bx0}..{bx1}、Y {by0}..{by1} mm。"
+                   "請縮短測試條，或在外掛設定中修改它的位置。"),
+        "too_narrow": "測試條寬度 {width} mm 對 {line} mm 的線寬來說太窄：至少需要 {need} mm。",
+        "line_width_bad": "line_width_mm = {width} 不適合 {nozzle} mm 噴嘴：請使用 {lo}..{hi} mm。",
+        "layer_height_bad": ("layer_height_mm = {height} 對 {nozzle} mm 噴嘴來說太高：最多 {max} mm（噴嘴直徑的 "
+                             "80%）。"),
+        "layer_vs_line": "測試條的層高（{height} mm）必須小於它的線寬（{width} mm）。",
+        "bed_not_rect": "熱床不是矩形（printable_area）：外掛只支援矩形熱床。",
+        "no_layer_z": "物件逐一列印，但 G-code 中換層之後沒有層高（;Z:），因此無法找到所有物件的首層。",
+        "no_room": ("沒有放測試條的位置：零件的首層（連同 Skirt、Brim 和支撐）同時佔據了熱床的前緣和後緣。\n最長的空閒段在前緣為 {front} mm，在後緣為 "
+                    "{back} mm；測試條至少要 {min} mm 長（min_length_mm），並且距離零件至少 {clearance} mm。"
+                    "\n{hints}如果要不帶測試條列印，請關閉外掛：在列印參數預設中清空「切片管線外掛」（Slicing Pipeline Plugin）欄位。"),
+        "hint_shift": "可以把模型向後（沿 Y）移動約 {shift} mm。\n",
+        "hint_min": "可以把 min_length_mm 減小到 {length} mm。\n",
+        "no_layer": "G-code 中沒有換層標記（;LAYER_CHANGE）：無法確定在哪裡插入測試條。",
+        "already": "測試條已存在，檔案未修改",
+        "added": "{where}的 {length}x{width} mm 測試條：X {x0}..{x1}，Y {y0}..{y1}",
+        "where_front": "前緣",
+        "where_back": "後緣",
+        "note_back": "前緣沒有空間",
+        "note_moved": "已移到一側：常規位置被零件擋住",
+        "note_shortened": "已縮短：完整長度的測試條放不到零件旁邊",
+        "klipper_object": "Klipper 物件 {name}",
+        "no_defines": "G-code 中沒有 EXCLUDE_OBJECT_DEFINE（「物件排除」未開啟），因此無法單獨取消測試條",
+        "no_gcode": "沒有 G-code 檔案",
+        "separator": "；",
     },
 }
 
+LANGUAGES = tuple(MESSAGES)
 _language = "en"
+# Китайский без региона - упрощённый; традиционный - для Тайваня, Гонконга, Макао и «Hant».
+TRADITIONAL_CHINESE = ("tw", "hk", "mo", "hant")
+
+
+def language_key(code: str | None) -> str | None:
+    """Ключ MESSAGES по коду языка ("ru_RU" -> "ru", "zh-TW" -> "zh_TW", "pt" -> "pt_BR").
+
+    Регион различается только у китайского; у остальных языков перевод один на все регионы.
+    Без перевода - None.
+    """
+    lower = (code or "").strip().lower().replace("-", "_")
+    base, _, region = lower.partition("_")
+    if base == "zh":
+        return "zh_TW" if region.split("_")[0] in TRADITIONAL_CHINESE else "zh_CN"
+    return next((key for key in MESSAGES if key.lower().split("_")[0] == base), None)
 
 
 def pick_language(code: str | None) -> str:
     """Язык плагина по коду языка OrcaSlicer ("ru_RU" -> "ru"); без перевода - "en"."""
-    base = (code or "").strip().lower().replace("-", "_").split("_")[0]
-    return base if base in MESSAGES else "en"
+    return language_key(code) or "en"
 
 
 def set_language(language: str) -> None:
@@ -267,9 +586,14 @@ def load_settings(config_json: str | None) -> StripSettings:
             raise StripError(t("settings_unknown", keys=", ".join(unknown)))
         merged.update(saved)
 
-    language = merged.pop("language")
-    if language not in LANGUAGES:
-        raise StripError(t("settings_language", value=repr(language)))
+    raw = merged.pop("language")
+    language = None
+    if raw == "auto":
+        language = raw
+    elif isinstance(raw, str) and raw:
+        language = language_key(raw)
+    if language is None:
+        raise StripError(t("settings_language", value=repr(raw), languages=", ".join(LANGUAGES)))
 
     values: dict[str, float | None] = {}
     for key, value in merged.items():
@@ -876,7 +1200,7 @@ def describe(placement: Placement) -> str:
         notes.append(t("note_shortened"))
     elif placement.moved:
         notes.append(t("note_moved"))
-    return "; ".join([text] + notes)
+    return t("separator").join([text] + notes)
 
 
 def add_strip(text: str, params: PrintParams, settings: StripSettings) -> tuple[str, str]:
@@ -929,9 +1253,9 @@ def add_strip(text: str, params: PrintParams, settings: StripSettings) -> tuple[
 
     message = describe(placement)
     if klipper_object:
-        message += "; " + t("klipper_object", name=OBJECT_NAME)
+        message += t("separator") + t("klipper_object", name=OBJECT_NAME)
     elif params.flavor == "klipper":
-        message += "; " + t("no_defines")
+        message += t("separator") + t("no_defines")
     return "".join(result), message
 
 

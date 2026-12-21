@@ -31,9 +31,11 @@ Install it from [Orca Cloud Plugin Hub](https://cloud.orcaslicer.com/app/plugins
 | `speed_mm_s` | 25 | print speed |
 | `clearance_mm` | 3 | minimum gap to the part's first layer |
 | `flow_percent` | 100 | extra flow multiplier |
-| `language` | `auto` | messages: `auto` (follows OrcaSlicer), `en`, `ru` |
+| `language` | `auto` | messages: `auto` (follows OrcaSlicer) or a language: `en`, `ru`, `de`, `es`, `fr`, `pt_BR`, `zh_CN`, `zh_TW` |
 
 Only the strip uses `line_width_mm` and `layer_height_mm`; the part is printed with the preset. The line width must be 0.5–2 × the nozzle diameter, and the layer height at most 80% of the nozzle and smaller than the line width.
+
+Messages are in English, Russian, German, Spanish, French, Portuguese (Brazil) and Chinese (Simplified and Traditional), following the language of OrcaSlicer; other languages get English. The translations were not written by native speakers: corrections are welcome in [Issues](https://github.com/vladimirgamalyan/orcaslicer-first-layer-strip/issues).
 
 Tested with OrcaSlicer 2.5.3 and 2.5.4 on an Elegoo Neptune 4 Pro running Klipper. Other printers and firmwares should work but have not been tested: reports are welcome.
 

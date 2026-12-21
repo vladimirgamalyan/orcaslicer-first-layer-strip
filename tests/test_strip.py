@@ -72,7 +72,8 @@ def test_legacy_front_margin_is_edge_margin():
 
 @pytest.mark.parametrize("bad", [{"lenght_mm": 1}, {"width_mm": 0}, {"speed_mm_s": "fast"},
                                  {"clearance_mm": -1}, {"flow_percent": True},
-                                 {"min_length_mm": 0}, {"language": "de"}])
+                                 {"min_length_mm": 0}, {"language": "ja"}, {"language": ""},
+                                 {"language": 5}])
 def test_bad_settings_rejected(bad):
     with pytest.raises(fls.StripError):
         fls.load_settings(fls.json.dumps(bad))
@@ -462,11 +463,61 @@ def test_bambu_layer_height_marker():
 
 # --- переводы ----------------------------------------------------------------
 
-def test_translations_complete():
-    for language, messages in fls.MESSAGES.items():
-        assert messages.keys() == fls.MESSAGES["en"].keys(), language
-        for key, text in messages.items():
-            assert fls.placeholders(text) == fls.placeholders(fls.MESSAGES["en"][key]), key
+def test_languages():
+    assert fls.LANGUAGES == ("en", "ru", "de", "es", "fr", "pt_BR", "zh_CN", "zh_TW")
+
+
+@pytest.mark.parametrize("language", fls.LANGUAGES[1:])
+def test_translations_complete(language):
+    en, messages = fls.MESSAGES["en"], fls.MESSAGES[language]
+    assert messages.keys() == en.keys(), language
+    for key, text in messages.items():
+        assert fls.placeholders(text) == fls.placeholders(en[key]), key
+        assert text.count("\n") == en[key].count("\n"), key
+    # Строка, совпавшая с английской, - скорее всего, забытый перевод.
+    assert {key for key in en if messages[key] == en[key]} <= {"separator"}
+
+
+@pytest.mark.parametrize("raw, expected", [("auto", "auto"), ("EN", "en"), ("de", "de"),
+                                           ("zh-tw", "zh_TW"), ("zh", "zh_CN"),
+                                           ("pt", "pt_BR"), ("fr_CA", "fr")])
+def test_settings_language(raw, expected):
+    assert settings(language=raw).language == expected
+
+
+def test_settings_language_error_lists_codes():
+    with pytest.raises(fls.StripError, match="auto или один из кодов en, ru, de, es, fr, pt_BR, "
+                                             "zh_CN, zh_TW, а не 'ja'"):
+        settings(language="ja")
+
+
+@pytest.mark.parametrize("language, start, separator", [
+    ("de", "Streifen 180x12 mm am hinteren Rand: X 27.5..207.5", "; "),
+    ("es", "tira de 180x12 mm en el borde trasero: X 27.5..207.5", "; "),
+    ("fr", "bande de 180x12 mm au bord arrière\u00a0: X 27.5..207.5", "\u00a0; "),
+    ("pt_BR", "faixa de 180x12 mm na beirada de trás: X 27.5..207.5", "; "),
+    ("zh_CN", "后边缘的 180x12 mm 测试条：X 27.5..207.5", "；"),
+    ("zh_TW", "後緣的 180x12 mm 測試條：X 27.5..207.5", "；"),
+])
+def test_other_language_messages(language, start, separator):
+    fls.set_language(language)
+    _, message = fls.add_strip(orca_gcode(square=(20, 10, 215, 210)), params(), settings())
+    assert message.startswith(start)
+    assert message.count(separator) == 2  # «нет места спереди» и объект Klipper
+    assert "{" not in message
+
+
+@pytest.mark.parametrize("language", fls.LANGUAGES)
+def test_errors_format_in_every_language(language):
+    """Ошибки с подстановками и подсказками собираются на каждом языке."""
+    fls.set_language(language)
+    with pytest.raises(fls.StripError) as error:
+        fls.place_strip(params(), settings(), square(20, 10, 215, 232))
+    assert "{" not in str(error.value) and "min_length_mm" in str(error.value)
+    for bad in ({"language": "ja"}, {"width_mm": 0}, {"speed_mm_s": "fast"}, {"x": 1}):
+        with pytest.raises(fls.StripError) as error:
+            fls.load_settings(fls.json.dumps(bad))
+        assert str(error.value) and "{" not in str(error.value).replace("{'", "")
 
 
 def test_english_messages():
@@ -478,9 +529,12 @@ def test_english_messages():
                               "no room at the front edge")
 
 
-def test_pick_language():
-    assert fls.pick_language("ru_RU") == "ru"
-    assert fls.pick_language("de_DE") == fls.pick_language(None) == "en"
+@pytest.mark.parametrize("code, expected", [("ru_RU", "ru"), ("de_DE", "de"), ("es_MX", "es"),
+                                            ("fr_FR", "fr"), ("pt_BR", "pt_BR"), ("pt_PT", "pt_BR"),
+                                            ("zh_CN", "zh_CN"), ("zh_TW", "zh_TW"),
+                                            ("zh-HK", "zh_TW"), ("ja_JP", "en"), (None, "en")])
+def test_pick_language(code, expected):
+    assert fls.pick_language(code) == expected
 
 
 # --- обёртка плагина с поддельным модулем orca -----------------------------
